@@ -1,0 +1,74 @@
+{
+  "id": "spl-visual-gallery-v1",
+  "version": "1.0.0",
+  "theme_id": "visual_gallery",
+  "title": "Visual Gallery Synchronization",
+  "summary": "Synchronize curated artwork plaques, palettes, and lighting cues across connected museum wings.",
+  "learning_invariants": [
+    "message_passing",
+    "fault_tolerance",
+    "network_partition",
+    "state_reconciliation"
+  ],
+  "accessibility_profile": {
+    "high_contrast_supported": true,
+    "reduced_motion_supported": true,
+    "screen_reader_labels": true,
+    "plain_language_summaries": true
+  },
+  "topology": {
+    "nodes": [
+      { "id": "north-wing", "label": "North Wing Gallery", "role": "primary" },
+      { "id": "atrium", "label": "Central Atrium", "role": "replica" },
+      { "id": "east-studio", "label": "East Studio", "role": "replica" }
+    ],
+    "links": [
+      ["north-wing", "atrium"],
+      ["atrium", "east-studio"],
+      ["north-wing", "east-studio"]
+    ]
+  },
+  "initial_state": {
+    "featured_canvas": "Tidepool Mosaic",
+    "exhibit_palette": "Cobalt & Ochre"
+  },
+  "domain_mapping": {
+    "node_label": "Gallery Room",
+    "state_label": "Exhibit Catalog",
+    "key_label": "Exhibit Slot",
+    "value_label": "Artwork / Palette",
+    "partition_label": "Corridor Closed",
+    "crash_label": "Display Reset",
+    "reconcile_label": "Curate & Sync Wings"
+  },
+  "quests": [
+    {
+      "id": "q-message-passing",
+      "invariant": "message_passing",
+      "action": "replicate_write",
+      "prompt": "Publish a new artwork or palette update and confirm all gallery rooms display it.",
+      "hint": "Choose a healthy gallery room and update an Exhibit Slot."
+    },
+    {
+      "id": "q-fault-tolerance",
+      "invariant": "fault_tolerance",
+      "action": "crash_and_recover",
+      "prompt": "Simulate a Display Reset on one room and watch OTP supervision bring it back online.",
+      "hint": "Trigger 'Display Reset' on a replica room and verify a new Process ID appears."
+    },
+    {
+      "id": "q-network-partition",
+      "invariant": "network_partition",
+      "action": "partition_and_diverge",
+      "prompt": "Close a gallery corridor (network partition) and update an exhibit while isolated.",
+      "hint": "Create a partition first, then publish an update to observe state divergence."
+    },
+    {
+      "id": "q-state-reconciliation",
+      "invariant": "state_reconciliation",
+      "action": "heal_and_reconcile",
+      "prompt": "Reopen the corridor and synchronize every gallery wing's exhibit catalog.",
+      "hint": "Click 'Heal Links' and then 'Curate & Sync Wings' to reach full convergence."
+    }
+  ]
+}

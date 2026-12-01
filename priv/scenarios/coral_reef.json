@@ -1,0 +1,74 @@
+{
+  "id": "spl-coral-reef-v1",
+  "version": "1.0.0",
+  "theme_id": "coral_reef",
+  "title": "Coral Reef Acoustic Telemetry",
+  "summary": "Keep underwater reef hydrophone buoys synchronized during ocean current surges and sensor resets.",
+  "learning_invariants": [
+    "message_passing",
+    "fault_tolerance",
+    "network_partition",
+    "state_reconciliation"
+  ],
+  "accessibility_profile": {
+    "high_contrast_supported": true,
+    "reduced_motion_supported": true,
+    "screen_reader_labels": true,
+    "plain_language_summaries": true
+  },
+  "topology": {
+    "nodes": [
+      { "id": "lagoon-buoy", "label": "Lagoon Anchor Buoy", "role": "primary" },
+      { "id": "ridge-sensor", "label": "Outer Ridge Sensor", "role": "replica" },
+      { "id": "shore-station", "label": "Shore Research Deck", "role": "replica" }
+    ],
+    "links": [
+      ["lagoon-buoy", "ridge-sensor"],
+      ["ridge-sensor", "shore-station"],
+      ["lagoon-buoy", "shore-station"]
+    ]
+  },
+  "initial_state": {
+    "reef_chirp_band": "4.2 kHz",
+    "water_clarity": "Clear Tide"
+  },
+  "domain_mapping": {
+    "node_label": "Telemetry Buoy",
+    "state_label": "Sensor Log",
+    "key_label": "Metric Key",
+    "value_label": "Reading",
+    "partition_label": "Acoustic Shadow",
+    "crash_label": "Buoy Reboot",
+    "reconcile_label": "Sync Reef Logs"
+  },
+  "quests": [
+    {
+      "id": "q-message-passing",
+      "invariant": "message_passing",
+      "action": "replicate_write",
+      "prompt": "Log a new acoustic observation and verify all buoys record it.",
+      "hint": "Select a healthy buoy and publish a metric update."
+    },
+    {
+      "id": "q-fault-tolerance",
+      "invariant": "fault_tolerance",
+      "action": "crash_and_recover",
+      "prompt": "Trigger a Buoy Reboot and observe OTP supervision restore the sensor process.",
+      "hint": "Click 'Buoy Reboot' on a replica buoy and inspect the new Process ID."
+    },
+    {
+      "id": "q-network-partition",
+      "invariant": "network_partition",
+      "action": "partition_and_diverge",
+      "prompt": "Create an Acoustic Shadow isolating a buoy and record a reading while separated.",
+      "hint": "Partition a buoy, then publish a reading."
+    },
+    {
+      "id": "q-state-reconciliation",
+      "invariant": "state_reconciliation",
+      "action": "heal_and_reconcile",
+      "prompt": "Clear the Acoustic Shadow and sync every buoy's sensor log.",
+      "hint": "Click 'Heal Links' and then 'Sync Reef Logs'."
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+<div id="app-shell">
+  <div role="status" aria-live="polite">
+    <%= if info = Phoenix.Flash.get(@flash, :info) do %>
+      <div class="container">
+        <p class="panel status-badge--healthy" role="status">{info}</p>
+      </div>
+    <% end %>
+  </div>
+  <div role="alert" aria-live="assertive">
+    <%= if error = Phoenix.Flash.get(@flash, :error) do %>
+      <div class="container">
+        <p class="panel status-badge--crashed" role="alert">{error}</p>
+      </div>
+    <% end %>
+  </div>
+  {@inner_content}
+</div>

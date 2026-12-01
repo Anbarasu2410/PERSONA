@@ -2,10 +2,10 @@ defmodule Persona.Core.SimNode do
   @moduledoc """
   Fault-isolated distributed node actor modeled as a supervised `GenServer`.
 
-  Maintains a Lamport clock and versioned key-value state (`%{key => %{value, version, author}}`).
-  When `crash/2` is invoked, the process terminates abnormally (`:simulated_crash`)
-  so its `DynamicSupervisor` restarts it with a fresh PID, demonstrating true
-  BEAM/OTP supervision recovery.
+  Maintains a Lamport clock, vector-clocked key-value state, and split-brain
+  conflict tracking. When `crash/2` is invoked, the process terminates abnormally
+  (`:simulated_crash`) so its `DynamicSupervisor` restarts it with a fresh PID,
+  demonstrating true BEAM/OTP supervision recovery.
   """
 
   use GenServer, restart: :transient
@@ -13,10 +13,13 @@ defmodule Persona.Core.SimNode do
   alias Persona.Core.ClusterBus
   alias Persona.Telemetry
 
+  @type vclock :: %{optional(String.t()) => non_neg_integer()}
+
   @type versioned_entry :: %{
           value: String.t(),
           version: non_neg_integer(),
-          author: String.t()
+          author: String.t(),
+          vclock: vclock()
         }
 
   @type snapshot :: %{
@@ -26,7 +29,8 @@ defmodule Persona.Core.SimNode do
           pid: String.t(),
           clock: non_neg_integer(),
           store: %{optional(String.t()) => versioned_entry()},
-          plain_store: %{optional(String.t()) => String.t()}
+          plain_store: %{optional(String.t()) => String.t()},
+          conflicts: %{optional(String.t()) => [versioned_entry()]}
         }
 
   defstruct session_id: nil,
@@ -34,7 +38,8 @@ defmodule Persona.Core.SimNode do
             label: nil,
             role: :replica,
             clock: 0,
-            store: %{}
+            store: %{},
+            conflicts: %{}
 
   @doc """
   Returns the Registry via-tuple for a `SimNode`.
@@ -75,23 +80,45 @@ defmodule Persona.Core.SimNode do
   end
 
   @doc """
-  Writes a key-value entry locally (incrementing the Lamport clock) and attempts
-  replication to `peer_ids` across `ClusterBus`.
+  Writes a key-value entry locally (incrementing Lamport & vector clocks) and
+  replicates across `peer_ids` immediately or via `ClusterBus` in `:stepped` mode.
   """
-  @spec put_and_replicate(String.t(), String.t(), String.t(), String.t(), [String.t()]) ::
-          {:ok, %{delivered: [String.t()], dropped: [{String.t(), atom()}], clock: pos_integer()}}
-  def put_and_replicate(session_id, node_id, key, value, peer_ids) do
-    GenServer.call(via(session_id, node_id), {:put_and_replicate, key, value, peer_ids})
+  @spec put_and_replicate(
+          String.t(),
+          String.t(),
+          String.t(),
+          String.t(),
+          [String.t()],
+          keyword()
+        ) ::
+          {:ok,
+           %{
+             delivered: [String.t()],
+             queued: [String.t()],
+             dropped: [{String.t(), atom()}],
+             clock: pos_integer()
+           }}
+  def put_and_replicate(session_id, node_id, key, value, peer_ids, opts \\ []) do
+    GenServer.call(via(session_id, node_id), {:put_and_replicate, key, value, peer_ids, opts})
   end
 
   @doc """
-  Delivers a replicated entry from a peer node, merging by highest version and
-  updating the Lamport clock.
+  Delivers a replicated entry from a peer node, updating clocks and detecting
+  concurrent split-brain conflicts via vector clocks.
   """
   @spec receive_replica(String.t(), String.t(), String.t(), versioned_entry(), non_neg_integer()) ::
           :ok
   def receive_replica(session_id, target_id, key, entry, remote_clock) do
     GenServer.call(via(session_id, target_id), {:receive_replica, key, entry, remote_clock})
+  end
+
+  @doc """
+  Applies an explicit learner conflict resolution for `key`, clearing pending
+  conflicts for that key and setting a merged dominating vector clock.
+  """
+  @spec apply_resolution(String.t(), String.t(), String.t(), versioned_entry()) :: :ok
+  def apply_resolution(session_id, target_id, key, entry) do
+    GenServer.call(via(session_id, target_id), {:apply_resolution, key, entry})
   end
 
   @doc """
@@ -120,7 +147,7 @@ defmodule Persona.Core.SimNode do
 
     store =
       Map.new(initial_kv, fn {k, v} ->
-        {k, %{value: v, version: 1, author: "seed"}}
+        {k, %{value: v, version: 1, author: "seed", vclock: %{}}}
       end)
 
     clock = if map_size(store) > 0, do: 1, else: 0
@@ -131,7 +158,8 @@ defmodule Persona.Core.SimNode do
       label: Keyword.get(opts, :label, node_id),
       role: Keyword.get(opts, :role, :replica),
       clock: clock,
-      store: store
+      store: store,
+      conflicts: %{}
     }
 
     {:ok, state, {:continue, :announce_boot}}
@@ -160,25 +188,46 @@ defmodule Persona.Core.SimNode do
   end
 
   @impl true
-  def handle_call({:put_and_replicate, key, value, peer_ids}, _from, state) do
+  def handle_call({:put_and_replicate, key, value, peer_ids, opts}, _from, state) do
     new_clock = state.clock + 1
-    prev_version = get_in(state.store, [key, :version]) || 0
+    existing_entry = Map.get(state.store, key)
+    prev_version = if existing_entry, do: existing_entry.version, else: 0
+    base_vclock = Keyword.get(opts, :vclock, (existing_entry && existing_entry.vclock) || %{})
+    new_vclock = Map.update(base_vclock, state.node_id, 1, &(&1 + 1))
 
     entry = %{
       value: value,
       version: max(prev_version + 1, new_clock),
-      author: state.node_id
+      author: state.node_id,
+      vclock: new_vclock
     }
 
-    new_state = %{state | clock: new_clock, store: Map.put(state.store, key, entry)}
+    new_state = %{
+      state
+      | clock: new_clock,
+        store: Map.put(state.store, key, entry),
+        conflicts: Map.delete(state.conflicts, key)
+    }
 
-    {delivered, dropped} =
-      Enum.reduce(peer_ids, {[], []}, fn peer_id, {del_acc, drop_acc} ->
-        case attempt_replicate(state.session_id, state.node_id, peer_id, key, entry, new_clock) do
-          :ok -> {[peer_id | del_acc], drop_acc}
-          {:dropped, reason} -> {del_acc, [{peer_id, reason} | drop_acc]}
-        end
-      end)
+    bus_status = ClusterBus.status(state.session_id)
+
+    {delivered, queued, dropped} =
+      if bus_status.delivery_mode == :stepped do
+        Enum.each(peer_ids, fn peer_id ->
+          ClusterBus.enqueue_message(state.session_id, %{
+            from: state.node_id,
+            to: peer_id,
+            key: key,
+            entry: entry,
+            clock: new_clock
+          })
+        end)
+
+        {[], peer_ids, []}
+      else
+        {del, drp} = replicate_immediately(state.session_id, state.node_id, peer_ids, key, entry, new_clock)
+        {del, [], drp}
+      end
 
     Telemetry.emit([:node, :replicated], %{count: length(delivered)}, %{
       session_id: state.session_id,
@@ -188,8 +237,9 @@ defmodule Persona.Core.SimNode do
     {:reply,
      {:ok,
       %{
-        delivered: Enum.reverse(delivered),
-        dropped: Enum.reverse(dropped),
+        delivered: delivered,
+        queued: queued,
+        dropped: dropped,
         clock: new_clock
       }}, new_state}
   end
@@ -197,8 +247,22 @@ defmodule Persona.Core.SimNode do
   @impl true
   def handle_call({:receive_replica, key, entry, remote_clock}, _from, state) do
     new_clock = max(state.clock, remote_clock) + 1
-    merged_store = merge_entry(state.store, key, entry)
-    {:reply, :ok, %{state | clock: new_clock, store: merged_store}}
+    {merged_store, merged_conflicts} = merge_entry(state.store, state.conflicts, key, entry)
+    {:reply, :ok, %{state | clock: new_clock, store: merged_store, conflicts: merged_conflicts}}
+  end
+
+  @impl true
+  def handle_call({:apply_resolution, key, entry}, _from, state) do
+    new_clock = max(state.clock, entry.version) + 1
+
+    new_state = %{
+      state
+      | clock: new_clock,
+        store: Map.put(state.store, key, entry),
+        conflicts: Map.delete(state.conflicts, key)
+    }
+
+    {:reply, :ok, new_state}
   end
 
   @impl true
@@ -209,15 +273,20 @@ defmodule Persona.Core.SimNode do
           :ok ->
             case safe_snapshot(state.session_id, peer_id) do
               {:ok, peer_snap} ->
-                merged =
-                  Enum.reduce(peer_snap.store, acc_state.store, fn {k, entry}, st ->
-                    merge_entry(st, k, entry)
-                  end)
+                {merged_store, merged_conflicts} =
+                  Enum.reduce(
+                    peer_snap.store,
+                    {acc_state.store, acc_state.conflicts},
+                    fn {k, entry}, {st_acc, cf_acc} ->
+                      merge_entry(st_acc, cf_acc, k, entry)
+                    end
+                  )
 
                 updated = %{
                   acc_state
                   | clock: max(acc_state.clock, peer_snap.clock),
-                    store: merged
+                    store: merged_store,
+                    conflicts: merged_conflicts
                 }
 
                 {updated, [peer_id | sync_acc], skip_acc}
@@ -244,6 +313,18 @@ defmodule Persona.Core.SimNode do
     })
 
     {:stop, :simulated_crash, :ok, state}
+  end
+
+  defp replicate_immediately(session_id, from_id, peer_ids, key, entry, clock) do
+    {del, drp} =
+      Enum.reduce(peer_ids, {[], []}, fn peer_id, {del_acc, drop_acc} ->
+        case attempt_replicate(session_id, from_id, peer_id, key, entry, clock) do
+          :ok -> {[peer_id | del_acc], drop_acc}
+          {:dropped, reason} -> {del_acc, [{peer_id, reason} | drop_acc]}
+        end
+      end)
+
+    {Enum.reverse(del), Enum.reverse(drp)}
   end
 
   defp attempt_replicate(session_id, from_id, peer_id, key, entry, clock) do
@@ -280,18 +361,56 @@ defmodule Persona.Core.SimNode do
     end
   end
 
-  defp merge_entry(store, key, incoming) do
+  defp merge_entry(store, conflicts, key, incoming) do
     case Map.get(store, key) do
       nil ->
-        Map.put(store, key, incoming)
+        {Map.put(store, key, incoming), conflicts}
 
       existing ->
-        if incoming_wins?(incoming, existing) do
-          Map.put(store, key, incoming)
-        else
-          store
+        in_vc = Map.get(incoming, :vclock, %{})
+        ex_vc = Map.get(existing, :vclock, %{})
+
+        cond do
+          vclock_dominates?(in_vc, ex_vc) ->
+            {Map.put(store, key, incoming), Map.delete(conflicts, key)}
+
+          vclock_dominates?(ex_vc, in_vc) or in_vc == ex_vc ->
+            {store, conflicts}
+
+          incoming.value == existing.value ->
+            merged = %{incoming | vclock: merge_vclocks(in_vc, ex_vc)}
+            {Map.put(store, key, merged), Map.delete(conflicts, key)}
+
+          true ->
+            # True causal split-brain concurrency: retain both candidates for learner resolution
+            candidates =
+              (Map.get(conflicts, key, []) ++ [existing, incoming])
+              |> Enum.uniq_by(fn e -> {e.value, e.author} end)
+
+            winner =
+              if incoming_wins?(incoming, existing) do
+                %{incoming | vclock: merge_vclocks(in_vc, ex_vc)}
+              else
+                %{existing | vclock: merge_vclocks(in_vc, ex_vc)}
+              end
+
+            {Map.put(store, key, winner), Map.put(conflicts, key, candidates)}
         end
     end
+  end
+
+  defp vclock_dominates?(vc1, vc2) when vc1 == vc2, do: false
+
+  defp vclock_dominates?(vc1, vc2) do
+    keys = MapSet.union(MapSet.new(Map.keys(vc1)), MapSet.new(Map.keys(vc2)))
+
+    Enum.all?(keys, fn k ->
+      Map.get(vc1, k, 0) >= Map.get(vc2, k, 0)
+    end)
+  end
+
+  defp merge_vclocks(vc1, vc2) do
+    Map.merge(vc1, vc2, fn _k, a, b -> max(a, b) end)
   end
 
   defp incoming_wins?(incoming, existing) do
@@ -312,7 +431,8 @@ defmodule Persona.Core.SimNode do
       pid: inspect(self()),
       clock: state.clock,
       store: state.store,
-      plain_store: plain_store
+      plain_store: plain_store,
+      conflicts: state.conflicts
     }
   end
 end

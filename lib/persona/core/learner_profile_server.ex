@@ -7,6 +7,7 @@ defmodule Persona.Core.LearnerProfileServer do
   use GenServer, restart: :transient
 
   alias Persona.MBSE.{Invariants, LearnerProfile}
+  alias Persona.Storage.ProfileStore
 
   @type id :: String.t()
 
@@ -74,12 +75,14 @@ defmodule Persona.Core.LearnerProfileServer do
   @impl true
   def handle_call({:update_sensory, updates}, _from, profile) do
     updated = %{profile | sensory: Map.merge(profile.sensory, updates)}
+    maybe_persist(updated)
     {:reply, {:ok, updated}, updated}
   end
 
   @impl true
   def handle_call({:switch_theme, theme_id}, _from, profile) do
     updated = %{profile | preferred_theme: theme_id}
+    maybe_persist(updated)
     {:reply, {:ok, updated}, updated}
   end
 
@@ -92,6 +95,13 @@ defmodule Persona.Core.LearnerProfileServer do
         profile
       end
 
+    maybe_persist(updated)
     {:reply, {:ok, updated}, updated}
+  end
+
+  defp maybe_persist(profile) do
+    if Process.whereis(ProfileStore) do
+      ProfileStore.save_profile(profile)
+    end
   end
 end

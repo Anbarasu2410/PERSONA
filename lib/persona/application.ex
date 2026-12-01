@@ -11,6 +11,9 @@ defmodule Persona.Application do
       Persona.Telemetry,
       {Phoenix.PubSub, name: Persona.PubSub},
       {Registry, keys: :unique, name: Persona.Registry},
+      %{id: Persona.PG, start: {:pg, :start_link, [Persona.PG]}},
+      Persona.Storage.ProfileStore,
+      Persona.Storage.TelemetryExporter,
       {DynamicSupervisor, strategy: :one_for_one, name: Persona.Core.LearnerSupervisor},
       {DynamicSupervisor, strategy: :one_for_one, name: Persona.Core.SessionSupervisor},
       PersonaWeb.Endpoint

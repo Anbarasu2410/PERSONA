@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Format, Compile, Credo, Dialyzer, and Test
+    name: Format, Compile, Credo, Security, Tests, Docs, and Dialyzer
     runs-on: ubuntu-latest
 
     steps:
@@ -46,12 +46,54 @@ jobs:
       - name: Run Credo strict checks
         run: mix credo --strict
 
-      - name: Run ExUnit and StreamData tests
+      - name: Run Sobelow security checks
+        run: mix sobelow --exit High
+
+      - name: Run ExUnit and StreamData tests with coverage
         env:
           MIX_ENV: test
-        run: mix test
+        run: mix test --cover
+
+      - name: Build ExDoc documentation
+        run: mix docs
 
       - name: Run Dialyzer static analysis
         run: |
           mkdir -p priv/plts
           mix dialyzer
+
+  wcag_audit:
+    name: Automated WCAG 2.1 AA Audit
+    runs-on: ubuntu-latest
+    needs: verify
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Erlang/OTP and Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.1"
+          elixir-version: "1.17.3"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies and build browser assets
+        run: mix setup
+
+      - name: Start Phoenix server and run Pa11y WCAG2AA audit
+        run: |
+          mix phx.server &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:4000 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          npx --yes pa11y http://localhost:4000 --standard WCAG2AA

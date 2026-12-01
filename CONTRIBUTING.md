@@ -27,6 +27,10 @@ Thank you for contributing to **PERSONA** (Precision Education for Resilient and
 
 Implement the `Persona.MBSE.ScenarioGenerator` behaviour (`generate/4`) and pass `generator: YourGenerator` to `Persona.MBSE.SILoop.run/2`. All generated scenarios must pass the deterministic verification gate before execution.
 
+## AI Use Transparency
+
+Contributors and GSoC applicants should disclose AI assistance in pull requests using the project's **AI Use Disclosure** section (`None`, `Minimal`, `Moderate`, or `AI-Developed`) along with the tools/models used and human verification notes.
+
 ## Code Standards
 
 - Format all Elixir code with `mix format`.

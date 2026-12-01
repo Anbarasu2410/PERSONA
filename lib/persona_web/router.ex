@@ -20,6 +20,7 @@ defmodule PersonaWeb.Router do
 
     live "/", GameLive, :index
     live "/play/:session_id", GameLive, :show
+    get "/export/telemetry/:session_id", TelemetryController, :export
   end
 
   defp ensure_persona_session(conn, _opts) do

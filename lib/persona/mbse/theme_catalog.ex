@@ -22,6 +22,12 @@ defmodule Persona.MBSE.ThemeCatalog do
       name: "Rural Outage Routing",
       tagline: "Maintain resilient community microgrid routing during storms.",
       audience_note: "Tailored for community resilience and infrastructure learners."
+    },
+    %{
+      id: :coral_reef,
+      name: "Coral Reef Telemetry",
+      tagline: "Synchronize acoustic reef buoys during ocean surges.",
+      audience_note: "Tailored for marine science and environmental learners."
     }
   ]
 
@@ -32,10 +38,20 @@ defmodule Persona.MBSE.ThemeCatalog do
   def list_themes, do: @themes
 
   @doc """
-  Builds a `ScenarioSpec` for the requested theme (`:visual_gallery` or `:rural_outage`).
-  Defaults to `:visual_gallery` for unrecognized themes.
+  Builds a `ScenarioSpec` for the requested theme (`:visual_gallery`, `:rural_outage`,
+  or `:coral_reef`). Defaults to `:visual_gallery` for unrecognized themes.
   """
   @spec get_scenario(atom()) :: ScenarioSpec.t()
+  def get_scenario(:coral_reef) do
+    path = Path.join(Application.app_dir(:persona, "priv/scenarios"), "coral_reef.json")
+
+    fallback_path =
+      if File.exists?(path), do: path, else: "priv/scenarios/coral_reef.json"
+
+    {:ok, spec} = Persona.MBSE.SchemaLoader.load_file(fallback_path)
+    spec
+  end
+
   def get_scenario(:rural_outage) do
     %ScenarioSpec{
       id: "spl-rural-outage-v1",

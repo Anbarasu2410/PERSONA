@@ -1,0 +1,74 @@
+{
+  "id": "spl-rural-outage-v1",
+  "version": "1.0.0",
+  "theme_id": "rural_outage",
+  "title": "Rural Outage Routing",
+  "summary": "Coordinate microgrid power & telemetry routing across rural Alaska stations despite line storms and generator resets.",
+  "learning_invariants": [
+    "message_passing",
+    "fault_tolerance",
+    "network_partition",
+    "state_reconciliation"
+  ],
+  "accessibility_profile": {
+    "high_contrast_supported": true,
+    "reduced_motion_supported": true,
+    "screen_reader_labels": true,
+    "plain_language_summaries": true
+  },
+  "topology": {
+    "nodes": [
+      { "id": "fairbanks-hub", "label": "Fairbanks Control Hub", "role": "primary" },
+      { "id": "yukon-relay", "label": "Yukon River Relay", "role": "replica" },
+      { "id": "denali-outpost", "label": "Denali Outpost", "role": "replica" }
+    ],
+    "links": [
+      ["fairbanks-hub", "yukon-relay"],
+      ["yukon-relay", "denali-outpost"],
+      ["fairbanks-hub", "denali-outpost"]
+    ]
+  },
+  "initial_state": {
+    "primary_feeder": "Hydro Line A",
+    "battery_reserve": "85% Charged"
+  },
+  "domain_mapping": {
+    "node_label": "Relay Station",
+    "state_label": "Routing Table",
+    "key_label": "Circuit Key",
+    "value_label": "Active Route / Status",
+    "partition_label": "Storm Line Break",
+    "crash_label": "Generator Trip",
+    "reconcile_label": "Resync Grid Tables"
+  },
+  "quests": [
+    {
+      "id": "q-message-passing",
+      "invariant": "message_passing",
+      "action": "replicate_write",
+      "prompt": "Dispatch a routing update from a healthy station and verify all peers receive it.",
+      "hint": "Select any healthy station and publish a new Circuit Key / Route value."
+    },
+    {
+      "id": "q-fault-tolerance",
+      "invariant": "fault_tolerance",
+      "action": "crash_and_recover",
+      "prompt": "Trigger a Generator Trip on one station and observe its OTP supervisor restart it.",
+      "hint": "Click 'Generator Trip' on a replica station; watch its Process ID change upon recovery."
+    },
+    {
+      "id": "q-network-partition",
+      "invariant": "network_partition",
+      "action": "partition_and_diverge",
+      "prompt": "Simulate a Storm Line Break separating one station, then publish an update.",
+      "hint": "Activate a network partition, then write a route update so the isolated station falls behind."
+    },
+    {
+      "id": "q-state-reconciliation",
+      "invariant": "state_reconciliation",
+      "action": "heal_and_reconcile",
+      "prompt": "Restore the storm-damaged link and reconcile all routing tables to convergence.",
+      "hint": "Click 'Heal Links' and then 'Resync Grid Tables' so every station agrees."
+    }
+  ]
+}

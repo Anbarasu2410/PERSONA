@@ -33,7 +33,12 @@ defmodule Persona.MBSE.DeterministicGenerator do
   @spec generate(LearnerProfile.t(), [Invariants.t()], [String.t()], pos_integer()) ::
           {:ok, ScenarioSpec.t()}
   def generate(%LearnerProfile{} = profile, requested_invariants, _feedback, _attempt) do
-    base = ThemeCatalog.get_scenario(profile.preferred_theme)
+    base =
+      if profile.preferred_theme == :custom do
+        synthesize_custom_interest_spec(profile.special_interest)
+      else
+        ThemeCatalog.get_scenario(profile.preferred_theme)
+      end
 
     invariants =
       case requested_invariants do
@@ -59,5 +64,52 @@ defmodule Persona.MBSE.DeterministicGenerator do
     }
 
     {:ok, spec}
+  end
+
+  defp synthesize_custom_interest_spec(interest) do
+    raw = to_string(interest)
+
+    label =
+      raw
+      |> String.replace(~r/[_-]+/, " ")
+      |> String.split()
+      |> Enum.map_join(" ", &String.capitalize/1)
+
+    slug = raw |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-")
+    template = ThemeCatalog.get_scenario(:visual_gallery)
+
+    %ScenarioSpec{
+      template
+      | id: "spl-custom-#{slug}-v1",
+        theme_id: :custom,
+        title: "#{label} Network Studio",
+        summary:
+          "Explore distributed consensus, fault tolerance, and state reconciliation through a custom #{label} simulation.",
+        topology: %{
+          nodes: [
+            %{id: "#{slug}-primary", label: "#{label} Core Node", role: :primary},
+            %{id: "#{slug}-mirror", label: "#{label} Mirror A", role: :replica},
+            %{id: "#{slug}-studio", label: "#{label} Studio B", role: :replica}
+          ],
+          links: [
+            {"#{slug}-primary", "#{slug}-mirror"},
+            {"#{slug}-mirror", "#{slug}-studio"},
+            {"#{slug}-primary", "#{slug}-studio"}
+          ]
+        },
+        initial_state: %{
+          "active_project" => "#{label} Baseline",
+          "sync_mode" => "Replicated"
+        },
+        domain_mapping: %{
+          node_label: "#{label} Node",
+          state_label: "#{label} State",
+          key_label: "Attribute",
+          value_label: "Value",
+          partition_label: "Link Isolated",
+          crash_label: "Process Reset",
+          reconcile_label: "Sync #{label} Nodes"
+        }
+    }
   end
 end

@@ -7,6 +7,7 @@ defmodule Persona.MBSE.LearnerProfile do
   @type sensory_prefs :: %{
           high_contrast: boolean(),
           reduced_motion: boolean(),
+          wide_spacing: boolean(),
           pace: :self_paced | :guided,
           show_hints: boolean()
         }
@@ -14,7 +15,7 @@ defmodule Persona.MBSE.LearnerProfile do
   @type t :: %__MODULE__{
           id: String.t(),
           display_name: String.t(),
-          special_interest: atom(),
+          special_interest: atom() | String.t(),
           preferred_theme: atom(),
           sensory: sensory_prefs(),
           mastered_invariants: MapSet.t(Persona.MBSE.Invariants.t())
@@ -27,6 +28,7 @@ defmodule Persona.MBSE.LearnerProfile do
             sensory: %{
               high_contrast: false,
               reduced_motion: true,
+              wide_spacing: false,
               pace: :guided,
               show_hints: true
             },
